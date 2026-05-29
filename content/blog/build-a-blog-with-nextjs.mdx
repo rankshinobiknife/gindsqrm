@@ -1,0 +1,273 @@
+---
+title: Building a Blog with Next.js, MDX, and Contentlayer
+description: A comprehensive guide to building a modern blog with markdown rendering, syntax highlighting, and dynamic content using Next.js 13.
+image: /images/blog/blog-post-1.jpg
+date: "2023-04-15"
+authors:
+  - shadcn
+---
+
+Building a modern blog requires more than just rendering text. You need syntax highlighting for code blocks, proper markdown support, and a way to navigate long-form content. In this post, we'll explore how to build all of this using Next.js 13, MDX, and Contentlayer.
+
+## Getting Started
+
+Before diving into the implementation, let's understand the tools we'll be using:
+
+- **Next.js 13** with the new App Router for routing and server components
+- **MDX** for writing content with embedded React components
+- **Contentlayer** for type-safe content management
+- **rehype-pretty-code** for syntax highlighting with Shiki
+
+### Prerequisites
+
+Make sure you have Node.js 18+ installed and a package manager like pnpm:
+
+```bash
+node --version  # v18.0.0 or higher
+pnpm --version  # 8.0.0 or higher
+```
+
+## Setting Up the Project
+
+First, create a new Next.js project with TypeScript and Tailwind CSS:
+
+```bash
+pnpm create next-app@latest my-blog --typescript --tailwind --app
+cd my-blog
+```
+
+### Installing Dependencies
+
+Install the required packages for MDX and content management:
+
+```bash
+pnpm add contentlayer next-contentlayer
+pnpm add rehype-pretty-code rehype-slug rehype-autolink-headings
+pnpm add remark-gfm shiki
+```
+
+## Configuring Contentlayer
+
+Create a `contentlayer.config.js` at the root of your project. This defines your content schema:
+
+```js title="contentlayer.config.js"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+import rehypePrettyCode from "rehype-pretty-code"
+import rehypeSlug from "rehype-slug"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    published: { type: "boolean", default: true },
+    image: { type: "string", required: true },
+  },
+}))
+
+export default makeSource({
+  contentDirPath: "./content",
+  documentTypes: [Post],
+  mdx: {
+    remarkPlugins: [remarkGfm],
+    rehypePlugins: [rehypeSlug, [rehypePrettyCode, { theme: "github-dark" }]],
+  },
+})
+```
+
+## Writing MDX Components
+
+One of the most powerful features of MDX is the ability to use custom React components inside your markdown. Here's how to set up reusable MDX components:
+
+```tsx title="components/mdx-components.tsx"
+import * as React from "react"
+import Image from "next/image"
+import { useMDXComponent } from "next-contentlayer/hooks"
+
+const components = {
+  h1: ({ className, ...props }) => (
+    <h1
+      className="mt-2 scroll-m-20 text-4xl font-bold tracking-tight"
+      {...props}
+    />
+  ),
+  h2: ({ className, ...props }) => (
+    <h2
+      className="mt-10 scroll-m-20 border-b pb-1 text-3xl font-semibold"
+      {...props}
+    />
+  ),
+  pre: ({ className, ...props }) => (
+    <pre
+      className="mb-4 mt-6 overflow-x-auto rounded-lg border bg-black py-4"
+      {...props}
+    />
+  ),
+  code: ({ className, ...props }) => (
+    <code
+      className="relative rounded border px-[0.3rem] py-[0.2rem] font-mono text-sm"
+      {...props}
+    />
+  ),
+  Image,
+}
+
+export function Mdx({ code }: { code: string }) {
+  const Component = useMDXComponent(code)
+  return <Component components={components} />
+}
+```
+
+## Adding Syntax Highlighting
+
+The `rehype-pretty-code` plugin uses Shiki under the hood to provide VS Code-quality syntax highlighting. Here's an example of what it looks like with different languages:
+
+### TypeScript
+
+```typescript
+interface BlogPost {
+  title: string
+  description?: string
+  date: Date
+  published: boolean
+  slug: string
+}
+
+async function getAllPosts(): Promise<BlogPost[]> {
+  const posts = await fetchPosts()
+  return posts
+    .filter((post) => post.published)
+    .sort((a, b) => b.date.getTime() - a.date.getTime())
+}
+```
+
+### React Component
+
+```tsx
+export default function BlogCard({ post }: { post: BlogPost }) {
+  return (
+    <article className="group relative flex flex-col space-y-2">
+      <h2 className="text-2xl font-extrabold">{post.title}</h2>
+      {post.description && (
+        <p className="text-muted-foreground">{post.description}</p>
+      )}
+      <time className="text-sm text-muted-foreground">
+        {formatDate(post.date)}
+      </time>
+    </article>
+  )
+}
+```
+
+### CSS with Tailwind
+
+```css
+[data-rehype-pretty-code-fragment] code {
+  @apply grid min-w-full break-words rounded-none border-0 bg-transparent p-0 text-sm;
+  counter-reset: line;
+}
+
+[data-rehype-pretty-code-fragment] .line {
+  @apply px-4 py-1;
+}
+
+[data-rehype-pretty-code-fragment] .line--highlighted {
+  @apply bg-slate-300 bg-opacity-10;
+}
+```
+
+## Building a Table of Contents
+
+A table of contents helps readers navigate long blog posts. We can generate one automatically from the markdown headings using `mdast-util-toc`:
+
+```typescript title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+
+export interface TocItem {
+  title: string
+  url: string
+  items?: TocItem[]
+}
+
+export async function getTableOfContents(content: string) {
+  const result = await remark().use(getTocPlugin).process(content)
+  return result.data as { items?: TocItem[] }
+}
+```
+
+The table of contents component uses `IntersectionObserver` to highlight the currently visible section as the user scrolls through the content.
+
+### Scroll Spy Implementation
+
+```typescript
+function useActiveItem(itemIds: string[]) {
+  const [activeId, setActiveId] = React.useState<string>("")
+
+  React.useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    itemIds.forEach((id) => {
+      const element = document.getElementById(id)
+      if (element) observer.observe(element)
+    })
+
+    return () => observer.disconnect()
+  }, [itemIds])
+
+  return activeId
+}
+```
+
+## Rendering the Blog Post Page
+
+Finally, bring everything together in the blog post page. The layout uses a two-column grid: the main content on the left and the table of contents on the right:
+
+```tsx title="app/blog/[slug]/page.tsx"
+export default async function PostPage({ params }) {
+  const post = await getPostFromParams(params)
+  const toc = await getTableOfContents(post.body.raw)
+
+  return (
+    <main className="relative xl:grid xl:grid-cols-[1fr_300px]">
+      <article className="py-6">
+        <h1>{post.title}</h1>
+        <Mdx code={post.body.code} />
+      </article>
+      <aside className="hidden xl:block">
+        <TableOfContents toc={toc} />
+      </aside>
+    </main>
+  )
+}
+```
+
+## Best Practices
+
+When building a blog with these tools, keep these tips in mind:
+
+1. **Use server components** for rendering blog posts — they don't need client-side JavaScript
+2. **Generate static params** to pre-render all blog posts at build time
+3. **Add proper metadata** for SEO using the Next.js Metadata API
+4. **Optimize images** with the `next/image` component
+5. **Use incremental static regeneration** if your content updates frequently
+
+> Building a great blog is about more than just the tech stack. Focus on writing quality content and the tools will take care of the rest.
+
+## Conclusion
+
+With Next.js 13, MDX, and Contentlayer, you get a powerful, type-safe blogging setup with excellent developer experience. The combination of server components, automatic syntax highlighting, and a dynamic table of contents creates a reading experience that rivals dedicated blogging platforms.
+
+The full source code for this blog is available on [GitHub](https://github.com/shadcn-ui/taxonomy).
